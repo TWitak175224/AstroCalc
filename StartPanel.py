@@ -432,7 +432,7 @@ class StartPanel(tk.Frame):
         """
         Otwiera okno dialogowe wyboru obiektów do uwzględnienia w efemerydach.
         Zawiera siatkę 110 checkboxów oraz skrypty automatycznego filtrowania
-        (według typu galaktyki lub widoczności z danej półkuli Ziemi).
+        (według typu galaktyki, widoczności lub bliskości ekliptyki dla zakryć).
         """
         okno = tk.Toplevel(self)
         okno.title("Wybierz obiekty Messiera")
@@ -457,7 +457,7 @@ class StartPanel(tk.Frame):
         combo_typ.grid(row=0, column=1, padx=5, pady=5, sticky=tk.EW)
 
         tk.Label(ramka_top, text="Widoczność:").grid(row=0, column=2, padx=5, pady=5, sticky=tk.E)
-        combo_polkula = ttk.Combobox(ramka_top, values=["Całe niebo", "Północna (Dec > 0°)", "Południowa (Dec < 0°)"],
+        combo_polkula = ttk.Combobox(ramka_top, values=["Całe niebo", "Północna (Dec > 0°)", "Południowa (Dec < 0°)", "Blisko ekliptyki (Zakrycia)"],
                                      state="readonly")
         combo_polkula.set("Całe niebo")
         combo_polkula.grid(row=0, column=3, padx=5, pady=5, sticky=tk.EW)
@@ -483,7 +483,8 @@ class StartPanel(tk.Frame):
         polkule = {
             "Całe niebo": list(range(1, 111)),
             "Północna (Dec > 0°)": polnocne,
-            "Południowa (Dec < 0°)": poludniowe
+            "Południowa (Dec < 0°)": poludniowe,
+            "Blisko ekliptyki (Zakrycia)": [1, 4, 8, 20, 21, 22, 23, 24, 28, 44, 45, 67, 69, 70, 74, 80]
         }
 
         def zastosuj_filtr():
@@ -542,7 +543,6 @@ class StartPanel(tk.Frame):
         tk.Button(ramka_przyciski, text="Zapisz i Zamknij", command=zatwierdz_i_zamknij,
                   bg="#4CAF50", fg="white", font=("Helvetica", 10, "bold")).pack(side=tk.RIGHT, fill=tk.X, expand=True,
                                                                                  padx=(10, 0))
-
     def ustaw_punkt_z_mapy(self, coords):
         """
         Obsługuje zdarzenie kliknięcia Prawym Przyciskiem Myszy na mapie wektorowej.

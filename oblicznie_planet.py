@@ -1,3 +1,10 @@
+"""
+Moduł silnika astronomicznego (EphemerisEngine) wykorzystujący bibliotekę pyswisseph.
+Odpowiada za obliczanie efemeryd Słońca, Księżyca, planet, obiektów DSO oraz generowanie
+kalendarium zjawisk astronomicznych (zaćmienia, koniunkcje, ekstrema) dla zadanej lokalizacji.
+Zaimplementowano optymalizację algorytmiczną O(N) ze zintegrowanym mikroskanowaniem.
+"""
+
 import datetime
 import os
 import math
@@ -7,7 +14,9 @@ import swisseph as swe
 
 
 def oblicz_wysokosc(jd_utc, body_id, lon, lat, flags, elev=0.0):
-    # Wymuszamy tryb topocentryczny dla dokładnych zakryć
+    """
+    Oblicza azymut oraz rzeczywistą i pozorną wysokość ciała niebieskiego nad horyzontem.
+    """
     swe.set_topo(float(lon), float(lat), elev)
     flagi_rownikowe = flags | swe.FLG_EQUATORIAL | swe.FLG_TOPOCTR
 
@@ -35,21 +44,29 @@ def oblicz_wysokosc(jd_utc, body_id, lon, lat, flags, elev=0.0):
 
 
 def sprawdz_typ_efemeryd(ephe_path=None):
+    """
+    Diagnostyka silnika weryfikująca poprawność załadowania plików ephemeris (*.se1).
+    """
     obecny_czas = datetime.datetime.now(datetime.timezone.utc)
     dziesietna_godzina = obecny_czas.hour + (obecny_czas.minute / 60.0) + (obecny_czas.second / 3600.0)
     jd_test = swe.julday(obecny_czas.year, obecny_czas.month, obecny_czas.day, dziesietna_godzina)
 
     wymagana_flaga = swe.FLG_SWIEPH
     try:
-        wynik, zwrocona_flaga = swe.calc_ut(jd_test, swe.SUN, wymagana_flaga)
+        rezultat = swe.calc_ut(jd_test, swe.SUN, wymagana_flaga)
+
+        zwrocona_flaga = rezultat[1] if isinstance(rezultat, tuple) and len(rezultat) == 2 else 0
+
         print("\n--- RAPORT DIAGNOSTYCZNY SILNIKA ---")
         if zwrocona_flaga & swe.FLG_SWIEPH:
             print("[OK] Silnik korzysta z precyzyjnych plików Swiss Ephemeris (*.se1).")
-            print(datetime.datetime.now())
         elif zwrocona_flaga & swe.FLG_MOSEPH:
             print("[OSTRZEŻENIE] Brak plików *.se1! Silnik używa wbudowanego algorytmu Moshiera.")
         elif zwrocona_flaga & swe.FLG_JPLEPH:
             print("[OK] Silnik korzysta z bardzo precyzyjnych efemeryd JPL NASA.")
+        else:
+            print("[OSTRZEŻENIE] Wykryto starszą lub niestandardową wersję biblioteki pyswisseph.")
+
     except Exception as e:
         print(f"[BŁĄD KRYTYCZNY] Awaria silnika podczas testu: {e}")
 
@@ -113,8 +130,46 @@ class EphemerisEngine:
             swe.SATURN: "SATURN", swe.URANUS: "URAN", swe.NEPTUNE: "NEPTUN"
         }
 
+        # Baza danych najpopularniejszych obiektów Messiera z konstelacji zodiakalnych
+        # Klucz: {"ecl": (Długość ekliptyczna, Szerokość ekliptyczna), "eq": (Rektascensja, Deklinacja)}
+        self.DSO_DATA = {
+            "M1": {"ecl": (84.1, -1.3), "eq": (83.6, 22.0)},
+            "M4": {"ecl": (249.5, -4.5), "eq": (245.9, -26.5)},
+            "M8": {"ecl": (266.6, -0.8), "eq": (270.9, -24.4)},
+            "M20": {"ecl": (266.4, -0.3), "eq": (270.6, -23.0)},
+            "M21": {"ecl": (266.5, 0.2), "eq": (271.2, -22.5)},
+            "M22": {"ecl": (268.4, -1.0), "eq": (279.1, -23.9)},
+            "M23": {"ecl": (265.4, 0.4), "eq": (269.3, -19.0)},
+            "M24": {"ecl": (267.0, 0.0), "eq": (274.7, -18.6)},
+            "M28": {"ecl": (267.6, -2.0), "eq": (276.1, -24.9)},
+            "M44": {"ecl": (127.3, 1.3), "eq": (130.1, 20.0)},
+            "M45": {"ecl": (59.8, 4.1), "eq": (56.8, 24.1)},
+            "M67": {"ecl": (132.5, -5.3), "eq": (132.8, 11.8)},
+            "M69": {"ecl": (268.6, -7.5), "eq": (277.8, -32.3)},
+            "M70": {"ecl": (269.4, -8.6), "eq": (280.8, -32.3)},
+            "M74": {"ecl": (27.5, 5.0), "eq": (24.2, 15.8)},
+            "M80": {"ecl": (246.6, 2.0), "eq": (244.3, -23.0)}
+        }
+
     def get_polish_name(self, body_id: int) -> str | None:
         return self.polish_names.get(body_id, swe.get_planet_name(body_id))
+
+    def get_dso_pos(self, starname, jd):
+        """
+        Bezpiecznie pobiera wbudowane współrzędne dla obiektów DSO.
+        Zwraca krotkę (Ecl_Lon, Ecl_Lat, Eq_RA, Eq_Dec) z naniesioną precesją roczną.
+        Zabezpiecza przed cichymi błędami biblioteki.
+        """
+        if starname in self.DSO_DATA:
+            data = self.DSO_DATA[starname]
+            precesja = (jd - 2451545.0) / 365.25 * (50.290966 / 3600.0)
+            return (
+                (data["ecl"][0] + precesja) % 360.0,
+                data["ecl"][1],
+                (data["eq"][0] + precesja) % 360.0,
+                data["eq"][1]
+            )
+        return None
 
     def calculate_rise_set(self, date_utc: datetime.datetime, lat: float, lon: float, height: float,
                            body_id: int = swe.SUN):
@@ -142,39 +197,31 @@ class EphemerisEngine:
         wyniki = {'wschod_jd': None, 'gorowanie_jd': None, 'zachod_jd': None}
 
         nazwa_szukana = f",{starname}"
-
         flagi_dso = self.flags | swe.BIT_DISC_CENTER
         try:
             res_rise = swe.rise_trans(jd_utc, nazwa_szukana, swe.CALC_RISE, geopos, 1013.25, 15.0, flagi_dso)
-            if res_rise[0] >= 0:
-                wyniki['wschod_jd'] = res_rise[1][0]
-        except Exception:
-            pass
+            if res_rise[0] >= 0: wyniki['wschod_jd'] = res_rise[1][0]
+        except Exception: pass
 
         try:
             res_trans = swe.rise_trans(jd_utc, nazwa_szukana, swe.CALC_MTRANSIT, geopos, 1013.25, 15.0, flagi_dso)
-            if res_trans[0] >= 0:
-                wyniki['gorowanie_jd'] = res_trans[1][0]
-        except Exception:
-            pass
+            if res_trans[0] >= 0: wyniki['gorowanie_jd'] = res_trans[1][0]
+        except Exception: pass
 
         try:
             res_set = swe.rise_trans(jd_utc, nazwa_szukana, swe.CALC_SET, geopos, 1013.25, 15.0, flagi_dso)
-            if res_set[0] >= 0:
-                wyniki['zachod_jd'] = res_set[1][0]
-        except Exception:
-            pass
+            if res_set[0] >= 0: wyniki['zachod_jd'] = res_set[1][0]
+        except Exception: pass
 
         return wyniki
 
     def get_dso_declination(self, date_utc, starname):
         decimal_hour = date_utc.hour + (date_utc.minute / 60.0) + (date_utc.second / 3600.0)
         jd_utc = swe.julday(date_utc.year, date_utc.month, date_utc.day, decimal_hour)
-        try:
-            res = swe.fixstar_ut(f",{starname}", jd_utc, self.flags | swe.FLG_EQUATORIAL)
-            return res[0][1]
-        except Exception:
-            return None
+        dso_pos = self.get_dso_pos(starname, jd_utc)
+        if dso_pos:
+            return dso_pos[3]  # Eq_Dec
+        return None
 
     def pobierz_odleglosc(self, date_utc: datetime.datetime, body_id: int):
         decimal_hour = date_utc.hour + (date_utc.minute / 60.0) + (date_utc.second / 3600.0)
@@ -191,6 +238,10 @@ class EphemerisEngine:
         except swe.Error as e:
             print(f"Błąd silnika przy obliczaniu fazy: {e}")
             return 0.0
+
+    # =========================================================================
+    # SEKCJA: MIKROSKANOWANIE (OPTYMALIZACJA WYDAJNOŚCI)
+    # =========================================================================
 
     def _doprecyzuj_faze(self, jd_start, jd_end, faza_docelowa):
         best_jd, min_diff = jd_start, 999.0
@@ -247,6 +298,21 @@ class EphemerisEngine:
             jd += step
         return best_jd
 
+    def _doprecyzuj_kat_dso(self, jd_start, jd_end, planet, starname):
+        best_jd, min_diff = jd_start, 999.0
+        jd, step = jd_start, 1.0 / 1440.0
+        while jd <= jd_end:
+            pos_p, _ = swe.calc_ut(jd, planet, self.flags)
+            dso_pos = self.get_dso_pos(starname, jd)
+            if dso_pos:
+                diff = abs((pos_p[0] - dso_pos[0]) % 360.0)
+                if diff > 180: diff = 360.0 - diff
+                if diff < min_diff:
+                    min_diff = diff
+                    best_jd = jd
+            jd += step
+        return best_jd
+
     def _doprecyzuj_elongacje(self, jd_start, jd_end, body):
         best_jd, max_elong, best_kierunek = jd_start, -1.0, 0
         jd, step = jd_start, 1.0 / 1440.0
@@ -268,7 +334,7 @@ class EphemerisEngine:
             jd += step
         return best_jd
 
-    def znajdz_kalendarium_zjawisk(self, utc_start, dni, pozycja, tz, okienko_koniunkcji=5.0, zjawiska_konf=None):
+    def znajdz_kalendarium_zjawisk(self, utc_start, dni, pozycja, tz, obiekty_dso, okienko_koniunkcji=5.0, zjawiska_konf=None):
         if zjawiska_konf is None: zjawiska_konf = {}
 
         zjawiska_jd = []
@@ -294,6 +360,11 @@ class EphemerisEngine:
             if prv < cel <= cur: return True
             if prv > 350 and cur < 10 and (prv < cel <= 360 or 0 <= cel <= cur): return True
             return False
+
+        def oblicz_separacje(az1, alt1, az2, alt2):
+            diff_az = abs(az1 - az2)
+            if diff_az > 180.0: diff_az = 360.0 - diff_az
+            return math.sqrt((diff_az * math.cos(math.radians((alt1 + alt2) / 2.0))) ** 2 + abs(alt1 - alt2) ** 2)
 
         roje_meteorow = {
             "Kwadrantydy": {"start": 282.5, "max": 283.16, "end": 284.0, "zhr": "110"},
@@ -347,6 +418,7 @@ class EphemerisEngine:
         hist_elong = {swe.MERCURY: [], swe.VENUS: []}
         wszystkie_ciala = [swe.MOON, swe.MERCURY, swe.VENUS, swe.MARS, swe.JUPITER, swe.SATURN, swe.URANUS, swe.NEPTUNE]
         prev_pair_diff = {}
+        prev_dso_diff = {}
 
         jd = jd_base
         while jd <= jd_end:
@@ -417,28 +489,23 @@ class EphemerisEngine:
                 elif prev_E < 270 and E >= 270:
                     zjawiska_jd.append((self._doprecyzuj_faze(jd - step, jd, 270), "Trzecia Kwadra", ""))
 
-            # --- NOWE WYNIKI W OPARCIU O OBLICZONE WARTOŚCI ---
             hist_D_moon.append((jd, D_moon))
             hist_D_sun.append((jd, D_sun))
             hist_Dec.append((jd, Dec))
 
             if len(hist_D_moon) == 3 and zjawiska_konf.get("ekstrema", True):
                 if hist_D_moon[1][1] < hist_D_moon[0][1] and hist_D_moon[1][1] < hist_D_moon[2][1]:
-                    t_dok, min_dist = self._doprecyzuj_ekstremum(hist_D_moon[0][0], hist_D_moon[2][0], swe.MOON, False,
-                                                                 False)
+                    t_dok, min_dist = self._doprecyzuj_ekstremum(hist_D_moon[0][0], hist_D_moon[2][0], swe.MOON, False, False)
                     zjawiska_jd.append((t_dok, "Perygeum Księżyca", f"{min_dist:,.0f} km".replace(',', ' ')))
                 elif hist_D_moon[1][1] > hist_D_moon[0][1] and hist_D_moon[1][1] > hist_D_moon[2][1]:
-                    t_dok, max_dist = self._doprecyzuj_ekstremum(hist_D_moon[0][0], hist_D_moon[2][0], swe.MOON, True,
-                                                                 False)
+                    t_dok, max_dist = self._doprecyzuj_ekstremum(hist_D_moon[0][0], hist_D_moon[2][0], swe.MOON, True, False)
                     zjawiska_jd.append((t_dok, "Apogeum Księżyca", f"{max_dist:,.0f} km".replace(',', ' ')))
 
                 if hist_D_sun[1][1] < hist_D_sun[0][1] and hist_D_sun[1][1] < hist_D_sun[2][1]:
-                    t_dok, min_dist = self._doprecyzuj_ekstremum(hist_D_sun[0][0], hist_D_sun[2][0], swe.SUN, False,
-                                                                 False)
+                    t_dok, min_dist = self._doprecyzuj_ekstremum(hist_D_sun[0][0], hist_D_sun[2][0], swe.SUN, False, False)
                     zjawiska_jd.append((t_dok, "Ziemia w peryhelium", f"{min_dist:.4f} AU"))
                 elif hist_D_sun[1][1] > hist_D_sun[0][1] and hist_D_sun[1][1] > hist_D_sun[2][1]:
-                    t_dok, max_dist = self._doprecyzuj_ekstremum(hist_D_sun[0][0], hist_D_sun[2][0], swe.SUN, True,
-                                                                 False)
+                    t_dok, max_dist = self._doprecyzuj_ekstremum(hist_D_sun[0][0], hist_D_sun[2][0], swe.SUN, True, False)
                     zjawiska_jd.append((t_dok, "Ziemia w aphelium", f"{max_dist:.4f} AU"))
 
                 if hist_Dec[1][1] < hist_Dec[0][1] and hist_Dec[1][1] < hist_Dec[2][1]:
@@ -492,6 +559,7 @@ class EphemerisEngine:
                                                 f"{max_val:.1f}° | {kierunek}"))
                         hist_elong[p].pop(0)
 
+            # Skanowanie zakryć planetarnych
             if zjawiska_konf.get("zakrycia", True):
                 for i in range(len(wszystkie_ciala)):
                     for j in range(i + 1, len(wszystkie_ciala)):
@@ -508,8 +576,7 @@ class EphemerisEngine:
                             while t_scan <= t_dok_geo + 0.5:
                                 az1, alt1, _ = oblicz_wysokosc(t_scan, b1, geopos[0], geopos[1], self.flags)
                                 az2, alt2, _ = oblicz_wysokosc(t_scan, b2, geopos[0], geopos[1], self.flags)
-                                sep_lokalna = math.sqrt(
-                                    (abs(az1 - az2) * math.cos(math.radians(alt1))) ** 2 + abs(alt1 - alt2) ** 2)
+                                sep_lokalna = oblicz_separacje(az1, alt1, az2, alt2)
                                 if sep_lokalna < min_sep: min_sep, best_t_topo, best_alt1 = sep_lokalna, t_scan, alt1
                                 t_scan += 2.0 / 1440.0
 
@@ -522,6 +589,52 @@ class EphemerisEngine:
                                 zjawiska_jd.append(
                                     (best_t_topo, f"Złączenie: {n1} i {n2}", f"Sep: {min_sep:.2f}° {wid}"))
                         prev_pair_diff[para] = diff_para
+
+            # --- ZAKRYCIA I TRANZYTY NA TLE OBIEKTÓW DSO ---
+            # Bezpieczne wykorzystanie współrzędnych równikowych i trygonometrii bez swe.azalt
+            if zjawiska_konf.get("zakrycia", True) and obiekty_dso:
+                for p in wszystkie_ciala:
+                    pos_p, _ = swe.calc_ut(jd, p, self.flags)
+
+                    for dso in obiekty_dso:
+                        dso_pos = self.get_dso_pos(dso, jd)
+                        if not dso_pos: continue
+
+                        dso_lon = dso_pos[0]
+                        diff_dso = (pos_p[0] - dso_lon) % 360.0
+                        para_dso = (p, dso)
+
+                        if para_dso in prev_dso_diff and przekroczono_0(prev_dso_diff[para_dso], diff_dso):
+                            t_dok_geo = self._doprecyzuj_kat_dso(jd - step, jd, p, dso)
+
+                            t_scan, min_sep, best_t_topo, best_alt1 = t_dok_geo - 0.5, 999.0, t_dok_geo, 0.0
+                            while t_scan <= t_dok_geo + 0.5:
+                                # Używamy tylko topocentrycznych współrzędnych równikowych dla planety/Księżyca (zawsze działa)
+                                swe.set_topo(geopos[0], geopos[1], geopos[2])
+                                p_eq, _ = swe.calc_ut(t_scan, p, self.flags | swe.FLG_EQUATORIAL | swe.FLG_TOPOCTR)
+                                ra1, dec1 = p_eq[0], p_eq[1]
+
+                                _, _, ra2, dec2 = self.get_dso_pos(dso, t_scan)
+
+                                # Odległość sferyczna w stopniach
+                                diff_ra = abs(ra1 - ra2)
+                                if diff_ra > 180: diff_ra = 360.0 - diff_ra
+                                sep_lokalna = math.sqrt((diff_ra * math.cos(math.radians((dec1+dec2)/2.0)))**2 + (dec1-dec2)**2)
+
+                                if sep_lokalna < min_sep:
+                                    min_sep, best_t_topo = sep_lokalna, t_scan
+                                t_scan += 2.0 / 1440.0
+
+                            _, best_alt1, _ = oblicz_wysokosc(best_t_topo, p, geopos[0], geopos[1], self.flags)
+                            nazwa_p = self.get_polish_name(p).capitalize()
+                            wid = f"(Wys: {best_alt1:.1f}°)" if best_alt1 > 0 else "(Pod horyzontem)"
+
+                            if min_sep <= 0.5:
+                                zjawiska_jd.append((best_t_topo, f"TRANZYT: {nazwa_p} na tle {dso}", f"Sep: {min_sep:.2f}° {wid}"))
+                            elif min_sep <= okienko_koniunkcji:
+                                zjawiska_jd.append((best_t_topo, f"Złączenie: {nazwa_p} i {dso}", f"Sep: {min_sep:.2f}° {wid}"))
+
+                        prev_dso_diff[para_dso] = diff_dso
 
             prev_E = E
             jd += step
@@ -538,7 +651,6 @@ def odkoduj_zjawisko(wyniki, cialo, lon, lat, flags, strefa_tz, jd_bazowe, data_
     wsch_dt = _jd_to_datetime(wsch_jd).astimezone(strefa_tz) if wsch_jd else None
     zach_dt = _jd_to_datetime(zach_jd).astimezone(strefa_tz) if zach_jd else None
 
-    # Zabezpieczenie przed "kradzieżą" zjawiska z sąsiedniego dnia
     if wsch_dt and wsch_dt.strftime('%d.%m.%Y') != data_str:
         wsch_dt = None
     if zach_dt and zach_dt.strftime('%d.%m.%Y') != data_str:
@@ -548,12 +660,10 @@ def odkoduj_zjawisko(wyniki, cialo, lon, lat, flags, strefa_tz, jd_bazowe, data_
     wsch_str = wsch_dt.strftime('%H:%M') if wsch_dt else None
     zach_str = zach_dt.strftime('%H:%M') if zach_dt else None
 
-    # Brak wschodu: stan na początku doby (jd_bazowe + 0.001 to okolice 00:01)
     if wsch_str is None:
         _, _, alt_start = oblicz_wysokosc(jd_bazowe + 0.001, cialo, lon, lat, flags)
         wsch_str = "/\\" if alt_start > 0 else "\\/"
 
-    # Brak zachodu: stan na końcu doby (jd_bazowe + 0.999 to okolice 23:58)
     if zach_str is None:
         _, _, alt_koniec = oblicz_wysokosc(jd_bazowe + 0.999, cialo, lon, lat, flags)
         zach_str = "/\\" if alt_koniec > 0 else "\\/"
@@ -594,7 +704,7 @@ def generuj_raport(pozycja, rok, miesiac, dzien, days, strefa_str, krok_planety,
         current_local = start_date_local + datetime.timedelta(days=j)
         data_str = current_local.strftime('%d.%m.%Y')
         utc_time = current_local.astimezone(datetime.timezone.utc)
-        # ZMIANA TUTAJ: Wyliczamy precyzyjny Julian Day dla 00:00 czasu lokalnego
+
         dec_hour = utc_time.hour + (utc_time.minute / 60.0) + (utc_time.second / 3600.0)
         jd_midnight = swe.julday(utc_time.year, utc_time.month, utc_time.day, dec_hour)
         wiersz_s = [data_str]
@@ -653,7 +763,7 @@ def generuj_raport(pozycja, rok, miesiac, dzien, days, strefa_str, krok_planety,
                             dec = engine.get_dso_declination(utc_time, dso)
                             if dec:
                                 w = z = "/\\" if (LATITUDE >= 0 and dec > 90 - LATITUDE) or (
-                                        LATITUDE < 0 and dec < -90 - LATITUDE) else "\\/"
+                                            LATITUDE < 0 and dec < -90 - LATITUDE) else "\\/"
                             else:
                                 w = z = "--:--"
                         wiersz_dso.append(f"{w or '--:--'}  {g}  {z or '--:--'}")
@@ -665,11 +775,12 @@ def generuj_raport(pozycja, rok, miesiac, dzien, days, strefa_str, krok_planety,
     utc_start_date = start_date_local.astimezone(datetime.timezone.utc)
 
     surowe_zjawiska = engine.znajdz_kalendarium_zjawisk(utc_start_date, days, pozycja, lokalna_strefa_tz,
-                                                        okienko_koniunkcji, zjawiska_konf)
+                                                        obiekty_dso, okienko_koniunkcji, zjawiska_konf)
 
     wyniki_kalendarium = []
     for jd, nazwa, detal in sorted(surowe_zjawiska, key=lambda x: x[0]):
         czas_str = _jd_to_datetime(jd).astimezone(lokalna_strefa_tz).strftime('%Y-%m-%d %H:%M')
         wyniki_kalendarium.append((czas_str, nazwa, detal))
+
     print(datetime.datetime.now())
     return wyniki_slonce, naglowki_slonce, wyniki_planety, naglowki_planety, wyniki_kalendarium, naglowki_kalendarium, wyniki_dso, naglowki_dso

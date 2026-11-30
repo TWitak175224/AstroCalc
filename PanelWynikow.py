@@ -223,7 +223,7 @@ class PanelWynikow(tk.Frame):
         )
         if not plik: return
         try:
-            with open(plik, mode='w', newline='', encoding='utf-8') as f:
+            with open(plik, mode='w', newline='', encoding='utf-8-sig') as f:
                 writer = csv.writer(f, delimiter=';')
 
                 miesiace_posortowane = self._pobierz_posortowane_miesiace()
