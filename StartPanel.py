@@ -120,14 +120,15 @@ class StartPanel(tk.Frame):
         # umieszczenie wywołania okna kalendarza pod bezpiecznym przyciskiem[cite: 12].
         ramka_daty_efe = tk.Frame(ramka_czasu)
         ramka_daty_efe.grid(row=0, column=1, sticky=tk.EW, padx=5, pady=2)
+        if TKCALENDAR_DOSTEPNY:
+            btn_cal1 = tk.Button(ramka_daty_efe, text="📅", command=lambda: self.otworz_kalendarz(self.entry_date))
+            btn_cal1.pack(side=tk.RIGHT, padx=(5, 0))
 
         self.entry_date = tk.Entry(ramka_daty_efe)
         self.entry_date.insert(0, datetime.date.today().strftime('%Y-%m-%d'))
         self.entry_date.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        if TKCALENDAR_DOSTEPNY:
-            btn_cal1 = tk.Button(ramka_daty_efe, text="📅", command=lambda: self.otworz_kalendarz(self.entry_date))
-            btn_cal1.pack(side=tk.RIGHT, padx=(5, 0))
+
 
         tk.Label(ramka_czasu, text="Liczba dni:").grid(row=1, column=0, sticky=tk.W, padx=5, pady=2)
         self.entry_days = tk.Entry(ramka_czasu)
@@ -187,14 +188,14 @@ class StartPanel(tk.Frame):
 
         ramka_daty_ur = tk.Frame(ramka_urodzeniowa)
         ramka_daty_ur.grid(row=0, column=1, sticky=tk.EW, padx=5, pady=2)
-
+        if TKCALENDAR_DOSTEPNY:
+            btn_cal2 = tk.Button(ramka_daty_ur, text="📅", command=lambda: self.otworz_kalendarz(self.entry_urodz_data))
+            btn_cal2.pack(side=tk.RIGHT, padx=(5, 0))
         self.entry_urodz_data = tk.Entry(ramka_daty_ur)
         self.entry_urodz_data.insert(0, "2000-01-01")
         self.entry_urodz_data.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        if TKCALENDAR_DOSTEPNY:
-            btn_cal2 = tk.Button(ramka_daty_ur, text="📅", command=lambda: self.otworz_kalendarz(self.entry_urodz_data))
-            btn_cal2.pack(side=tk.RIGHT, padx=(5, 0))
+
 
         tk.Label(ramka_urodzeniowa, text="Czas (GG:MM):").grid(row=1, column=0, sticky=tk.W, padx=5, pady=2)
         ramka_zegar = tk.Frame(ramka_urodzeniowa)
