@@ -8,6 +8,7 @@ wraz z możliwością eksportu obrazu do formatu PNG.
 import tkinter as tk
 from tkinter import ttk
 import math
+import time
 
 
 class PanelKosmogramu(tk.Frame):
@@ -120,48 +121,191 @@ class PanelKosmogramu(tk.Frame):
         for d in domy: self.tree_domy.insert("", tk.END, values=d)
         for a in aspekty: self.tree_aspekty.insert("", tk.END, values=a)
 
+    def _wygeneruj_obraz_pil(self):
+        """Renderuje kosmogram bezpośrednio do obiektu PIL.Image w pamięci (bez zrzutu ekranu)."""
+        from PIL import Image, ImageDraw, ImageFont
+
+        img = Image.new("RGB", (800, 800), "white")
+        draw = ImageDraw.Draw(img)
+
+        # Ładowanie czcionek systemowych Windows (obsługa polskich znaków i symboli zodiaku)
+        def zaladuj_czcionke(nazwy, rozmiar):
+            for nazwa in nazwy:
+                try:
+                    return ImageFont.truetype(nazwa, rozmiar)
+                except Exception:
+                    continue
+            return ImageFont.load_default()
+
+        font_znaki = zaladuj_czcionke(["seguisym.ttf", "arial.ttf"], 24)
+        font_domy = zaladuj_czcionke(["arialbd.ttf", "arial.ttf"], 18)
+        font_osie = zaladuj_czcionke(["arialbd.ttf", "arial.ttf"], 13)
+        font_planety = zaladuj_czcionke(["arialbd.ttf", "arial.ttf"], 12)
+        font_leg_tytul = zaladuj_czcionke(["arialbd.ttf", "arial.ttf"], 13)
+        font_leg = zaladuj_czcionke(["arial.ttf"], 12)
+
+        def rysuj_przerywana(x1, y1, x2, y2, fill="gray", width=1, dash=6):
+            dlugosc = math.hypot(x2 - x1, y2 - y1)
+            if dlugosc == 0:
+                return
+            kroki = int(dlugosc // dash)
+            for k in range(0, kroki, 2):
+                t1 = k / kroki
+                t2 = min((k + 1) / kroki, 1.0)
+                draw.line(
+                    (x1 + (x2 - x1) * t1, y1 + (y2 - y1) * t1,
+                     x1 + (x2 - x1) * t2, y1 + (y2 - y1) * t2),
+                    fill=fill, width=width
+                )
+
+        cx, cy = 400, 400
+        r_zew, r_wew, r_planety = 320, 240, 200
+
+        asc_lon = 0.0
+        for d in self.domy_dane:
+            if "ASC" in d[0]:
+                asc_lon = float(d[2].replace('°', ''))
+                break
+
+        def lon_na_xy(lon, promien):
+            kat_rad = math.radians(asc_lon - lon + 180)
+            return cx + promien * math.cos(kat_rad), cy + promien * math.sin(kat_rad)
+
+        # Pierścień Znaków Zodiaku
+        ZNAKI = ["♈", "♉", "♊", "♋", "♌", "♍", "♎", "♏", "♐", "♑", "♒", "♓"]
+        for i in range(12):
+            stopien = i * 30
+            x_zew, y_zew = lon_na_xy(stopien, r_zew)
+            x_wew, y_wew = lon_na_xy(stopien, r_wew)
+            draw.line((x_wew, y_wew, x_zew, y_zew), fill="#e0e0e0", width=1)
+
+            x_txt, y_txt = lon_na_xy(stopien + 15, r_zew - 40)
+            draw.text((x_txt, y_txt), ZNAKI[i], fill="gray", font=font_znaki, anchor="mm")
+
+        draw.ellipse((cx - r_zew, cy - r_zew, cx + r_zew, cy + r_zew), outline="black", width=2)
+        draw.ellipse((cx - r_wew, cy - r_wew, cx + r_wew, cy + r_wew), outline="black", width=2)
+
+        kordy, domy_kordy = {}, {}
+        for p in self.planety_dane:
+            kordy[p[0]] = float(p[2].replace('°', ''))
+
+        for d in self.domy_dane:
+            if not d[0]:
+                continue
+            wartosc = float(d[2].replace('°', ''))
+            if "ASC" in d[0]: kordy["Ascendent"] = wartosc
+            if "MC" in d[0]: kordy["Medium Coeli"] = wartosc
+            if "DC" in d[0]: kordy["Descendant"] = wartosc
+            if "IC" in d[0]: kordy["Imum Coeli"] = wartosc
+            if d[0].startswith("Dom "):
+                domy_kordy[int(d[0].replace("Dom ", ""))] = wartosc
+
+        # Granice i numery domów
+        for i in range(1, 13):
+            if i in domy_kordy:
+                lon = domy_kordy[i]
+                if i not in [1, 4, 7, 10]:
+                    x1, y1 = lon_na_xy(lon, 40)
+                    x2, y2 = lon_na_xy(lon, r_wew)
+                    rysuj_przerywana(x1, y1, x2, y2, fill="gray", width=1)
+
+                nast_i = i + 1 if i < 12 else 1
+                lon1, lon2 = domy_kordy[i], domy_kordy[nast_i]
+                roznica = (lon2 - lon1) % 360
+                mid_lon = (lon1 + roznica / 2) % 360
+                txt_x, txt_y = lon_na_xy(mid_lon, 70)
+                draw.text((txt_x, txt_y), str(i), fill="gray", font=font_domy, anchor="mm")
+
+        # Osie ASC-DC i MC-IC
+        if "Ascendent" in kordy and "Descendant" in kordy:
+            x1, y1 = lon_na_xy(kordy["Ascendent"], r_wew)
+            x2, y2 = lon_na_xy(kordy["Descendant"], r_wew)
+            draw.line((x1, y1, x2, y2), fill="red", width=2)
+            draw.text((x1 - 25, y1), "ASC", fill="red", font=font_osie, anchor="mm")
+            draw.text((x2 + 25, y2), "DC", fill="red", font=font_osie, anchor="mm")
+
+        if "Medium Coeli" in kordy and "Imum Coeli" in kordy:
+            x1, y1 = lon_na_xy(kordy["Medium Coeli"], r_wew)
+            x2, y2 = lon_na_xy(kordy["Imum Coeli"], r_wew)
+            draw.line((x1, y1, x2, y2), fill="blue", width=2)
+            draw.text((x1, y1 - 20), "MC", fill="blue", font=font_osie, anchor="mm")
+            draw.text((x2, y2 + 20), "IC", fill="blue", font=font_osie, anchor="mm")
+
+        # Aspekty
+        kolory_aspektow = {
+            "Koniunkcja": "black", "Trygon": "green", "Sekstyl": "cyan",
+            "Kwadratura": "red", "Opozycja": "purple"
+        }
+        for nazwa1, aspekt, nazwa2, _ in self.aspekty_dane:
+            if nazwa1 in kordy and nazwa2 in kordy:
+                x1, y1 = lon_na_xy(kordy[nazwa1], r_planety - 15)
+                x2, y2 = lon_na_xy(kordy[nazwa2], r_planety - 15)
+                draw.line((x1, y1, x2, y2), fill=kolory_aspektow.get(aspekt, "gray"), width=1)
+
+        # Planety
+        for nazwa, dlugosc in kordy.items():
+            if nazwa in ["Ascendent", "Descendant", "Medium Coeli", "Imum Coeli"]:
+                continue
+            x, y = lon_na_xy(dlugosc, r_planety)
+            draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill="black")
+
+            txt_x, txt_y = lon_na_xy(dlugosc, r_planety + 20)
+            skrot = nazwa[:3].upper() if "Węzeł" not in nazwa else ("WĘZ_N" if "Półn" in nazwa else "WĘZ_S")
+            draw.text((txt_x, txt_y), skrot, fill="black", font=font_planety, anchor="mm")
+
+        # Legenda
+        legenda_x, legenda_y = 20, 20
+        draw.text((legenda_x, legenda_y), "LEGENDA KOSMOGRAMU:", fill="black", font=font_leg_tytul, anchor="lm")
+        legenda_y += 25
+
+        elementy_legendy = [
+            ("Koniunkcja (0°)", "black", 1, False),
+            ("Sekstyl (60°)", "cyan", 1, False),
+            ("Kwadratura (90°)", "red", 1, False),
+            ("Trygon (120°)", "green", 1, False),
+            ("Opozycja (180°)", "purple", 1, False),
+            ("Oś ASC - DC", "red", 2, False),
+            ("Oś MC - IC", "blue", 2, False),
+            ("Granice domów", "gray", 1, True)
+        ]
+        for tekst, kolor, grubosc, przerywana in elementy_legendy:
+            if przerywana:
+                rysuj_przerywana(legenda_x, legenda_y, legenda_x + 30, legenda_y, fill=kolor, width=grubosc)
+            else:
+                draw.line((legenda_x, legenda_y, legenda_x + 30, legenda_y), fill=kolor, width=grubosc)
+            draw.text((legenda_x + 40, legenda_y), tekst, fill="black", font=font_leg, anchor="lm")
+            legenda_y += 20
+
+        return img
+
     def pokaz_wykres(self):
-        """
-        Inicjuje i renderuje wektorowy wykres (koło astrologiczne).
-        Zawiera logikę rysowania pierścieni zodiaku, oznaczania Ascendentu,
-        rysowania osi i granic domów oraz nakładania siatki aspektów.
-        """
+        """Wyświetla wygenerowany w pamięci kosmogram i umożliwia jego zapis do PNG."""
+        from tkinter import filedialog, messagebox
+        from PIL import ImageTk
+
         okno = tk.Toplevel(self)
         okno.title("Wizualizacja Kosmogramu")
         okno.geometry("820x750")
         okno.configure(bg="#f0f0f0")
 
+        # Generujemy obrazek RAZ w pamięci
+        img_pil = self._wygeneruj_obraz_pil()
+        img_tk = ImageTk.PhotoImage(img_pil)
+
         panel_zapisu = tk.Frame(okno, bg="#e0e0e0", pady=10)
         panel_zapisu.pack(side=tk.BOTTOM, fill=tk.X)
 
         def zapisz_obraz():
-            """Wykonuje zrzut wybranego obszaru płótna i zapisuje jako plik graficzny za pomocą biblioteki Pillow."""
-            from tkinter import filedialog, messagebox
-            try:
-                from PIL import ImageGrab
-            except ImportError:
-                messagebox.showerror("Brak biblioteki", "Zainstaluj bibliotekę Pillow w terminalu:\npip install Pillow")
-                return
-
             plik = filedialog.asksaveasfilename(
                 title="Zapisz kosmogram jako",
                 defaultextension=".png",
                 filetypes=[("Pliki PNG", "*.png")],
                 initialfile="Kosmogram.png"
             )
-
             if not plik:
                 return
-
-            okno.update()
-            x = canvas.winfo_rootx()
-            y = canvas.winfo_rooty()
-            w = canvas.winfo_width()
-            h = canvas.winfo_height()
-
             try:
-                img = ImageGrab.grab(bbox=(x, y, x + w, y + h))
-                img.save(plik)
+                img_pil.save(plik, format="PNG")
                 messagebox.showinfo("Sukces", "Kosmogram został pomyślnie zapisany!")
             except Exception as e:
                 messagebox.showerror("Błąd zapisu", f"Nie udało się zapisać pliku:\n{e}")
@@ -186,151 +330,6 @@ class PanelKosmogramu(tk.Frame):
         suwak_y.config(command=canvas.yview)
         suwak_x.config(command=canvas.xview)
 
-        # Ustawienia bazowe geometrii koła
-        cx, cy = 400, 400
-        r_zew = 320
-        r_wew = 240
-        r_planety = 200
-
-        # Poszukiwanie długości ekliptycznej Ascendentu z wyliczonych domów.
-        # W astrologii ASC to punkt referencyjny, który decyduje o rotacji całego koła.
-        asc_lon = 0.0
-        for d in self.domy_dane:
-            if "ASC" in d[0]:
-                asc_lon = float(d[2].replace('°', ''))
-                break
-
-        def lon_na_xy(lon, promien):
-            """
-            Transformacja współrzędnych biegunowych (ekliptycznych) na kartezjańskie piksele Canvas (X,Y).
-            Równanie wyrównuje układ tak, aby wartość asc_lon znalazła się idealnie po lewej
-            stronie koła (180 stopni w matematycznym układzie kątowym).
-            """
-            kat_rad = math.radians(asc_lon - lon + 180)
-            return cx + promien * math.cos(kat_rad), cy + promien * math.sin(kat_rad)
-
-        ZNAKI = ["♈", "♉", "♊", "♋", "♌", "♍", "♎", "♏", "♐", "♑", "♒", "♓"]
-        # Rysowanie pierścienia Znaków Zodiaku (12 równych sektorów po 30 stopni)
-        for i in range(12):
-            stopien_poczatku = i * 30
-            x_zew, y_zew = lon_na_xy(stopien_poczatku, r_zew)
-            x_wew, y_wew = lon_na_xy(stopien_poczatku, r_wew)
-            canvas.create_line(x_wew, y_wew, x_zew, y_zew, fill="#e0e0e0", width=1)
-
-            x_txt, y_txt = lon_na_xy(stopien_poczatku + 15, r_zew - 40)
-            canvas.create_text(x_txt, y_txt, text=ZNAKI[i], font=("Helvetica", 18, "bold"), fill="gray")
-
-        canvas.create_oval(cx - r_zew, cy - r_zew, cx + r_zew, cy + r_zew, outline="black", width=2)
-        canvas.create_oval(cx - r_wew, cy - r_wew, cx + r_wew, cy + r_wew, outline="black", width=2)
-
-        kordy = {}
-        domy_kordy = {}
-
-        # Agregacja kątów dla planet
-        for p in self.planety_dane:
-            kordy[p[0]] = float(p[2].replace('°', ''))
-
-        # Agregacja kątów dla głównych osi oraz wierzchołków domów
-        for d in self.domy_dane:
-            if not d[0]: continue
-            wartosc = float(d[2].replace('°', ''))
-            if "ASC" in d[0]: kordy["Ascendent"] = wartosc
-            if "MC" in d[0]: kordy["Medium Coeli"] = wartosc
-            if "DC" in d[0]: kordy["Descendant"] = wartosc
-            if "IC" in d[0]: kordy["Imum Coeli"] = wartosc
-            if d[0].startswith("Dom "):
-                numer = int(d[0].replace("Dom ", ""))
-                domy_kordy[numer] = wartosc
-
-        # Rysowanie wewnętrznych linii wierzchołków (granic domów) i ich numeracji
-        for i in range(1, 13):
-            if i in domy_kordy:
-                lon = domy_kordy[i]
-                if i not in [1, 4, 7, 10]:
-                    x1, y1 = lon_na_xy(lon, 40)
-                    x2, y2 = lon_na_xy(lon, r_wew)
-                    canvas.create_line(x1, y1, x2, y2, fill="gray", dash=(4, 4), width=1)
-
-                nast_i = i + 1 if i < 12 else 1
-                lon1 = domy_kordy[i]
-                lon2 = domy_kordy[nast_i]
-                roznica = lon2 - lon1
-                if roznica < 0: roznica += 360
-
-                mid_lon = (lon1 + roznica / 2) % 360
-                txt_x, txt_y = lon_na_xy(mid_lon, 70)
-                canvas.create_text(txt_x, txt_y, text=str(i), font=("Helvetica", 14, "bold"), fill="gray")
-
-        # Rysowanie horyzontu (ASC - DC)
-        if "Ascendent" in kordy and "Descendant" in kordy:
-            x1, y1 = lon_na_xy(kordy["Ascendent"], r_wew)
-            x2, y2 = lon_na_xy(kordy["Descendant"], r_wew)
-            canvas.create_line(x1, y1, x2, y2, fill="red", width=2)
-            canvas.create_text(x1 - 25, y1, text="ASC", fill="red", font=("Helvetica", 10, "bold"))
-            canvas.create_text(x2 + 25, y2, text="DC", fill="red", font=("Helvetica", 10, "bold"))
-
-        # Rysowanie południka lokalnego (MC - IC)
-        if "Medium Coeli" in kordy and "Imum Coeli" in kordy:
-            x1, y1 = lon_na_xy(kordy["Medium Coeli"], r_wew)
-            x2, y2 = lon_na_xy(kordy["Imum Coeli"], r_wew)
-            canvas.create_line(x1, y1, x2, y2, fill="blue", width=2)
-            canvas.create_text(x1, y1 - 20, text="MC", fill="blue", font=("Helvetica", 10, "bold"))
-            canvas.create_text(x2, y2 + 20, text="IC", fill="blue", font=("Helvetica", 10, "bold"))
-
-        kolory_aspektow = {
-            "Koniunkcja": "black",
-            "Trygon": "green",
-            "Sekstyl": "cyan",
-            "Kwadratura": "red",
-            "Opozycja": "purple"
-        }
-
-        # Generowanie wewnętrznej siatki aspektów (powiązań kątowych między planetami)
-        for a in self.aspekty_dane:
-            nazwa1, aspekt, nazwa2, orb = a
-            if nazwa1 in kordy and nazwa2 in kordy:
-                x1, y1 = lon_na_xy(kordy[nazwa1], r_planety - 15)
-                x2, y2 = lon_na_xy(kordy[nazwa2], r_planety - 15)
-                kolor = kolory_aspektow.get(aspekt, "gray")
-                canvas.create_line(x1, y1, x2, y2, fill=kolor, width=1)
-
-        # Rysowanie pozycji planet
-        for nazwa, dlugosc in kordy.items():
-            if nazwa in ["Ascendent", "Descendant", "Medium Coeli", "Imum Coeli"]:
-                continue
-
-            x, y = lon_na_xy(dlugosc, r_planety)
-            canvas.create_oval(x - 4, y - 4, x + 4, y + 4, fill="black")
-
-            kat_rad = math.radians(asc_lon - dlugosc + 180)
-            txt_x = cx + (r_planety + 20) * math.cos(kat_rad)
-            txt_y = cy + (r_planety + 20) * math.sin(kat_rad)
-
-            skrot = nazwa[:3].upper() if "Węzeł" not in nazwa else ("WĘZ_N" if "Półn" in nazwa else "WĘZ_S")
-            canvas.create_text(txt_x, txt_y, text=skrot, font=("Helvetica", 9, "bold"))
-
-        legenda_x = 20
-        legenda_y = 20
-        canvas.create_text(legenda_x, legenda_y, text="LEGENDA KOSMOGRAMU:", anchor=tk.W,
-                           font=("Helvetica", 10, "bold"))
-        legenda_y += 25
-
-        elementy_legendy = [
-            ("Koniunkcja (0°)", "black", 1, None),
-            ("Sekstyl (60°)", "cyan", 1, None),
-            ("Kwadratura (90°)", "red", 1, None),
-            ("Trygon (120°)", "green", 1, None),
-            ("Opozycja (180°)", "purple", 1, None),
-            ("Oś ASC - DC", "red", 2, None),
-            ("Oś MC - IC", "blue", 2, None),
-            ("Granice domów", "gray", 1, (4, 4))
-        ]
-
-        for tekst, kolor, grubosc, my_dash in elementy_legendy:
-            if my_dash:
-                canvas.create_line(legenda_x, legenda_y, legenda_x + 30, legenda_y, fill=kolor, width=grubosc,
-                                   dash=my_dash)
-            else:
-                canvas.create_line(legenda_x, legenda_y, legenda_x + 30, legenda_y, fill=kolor, width=grubosc)
-            canvas.create_text(legenda_x + 40, legenda_y, text=tekst, anchor=tk.W, font=("Helvetica", 9))
-            legenda_y += 20
+        # Wklejamy gotowy obrazek na Canvas i trzymamy referencję, żeby garbage collector go nie usunął
+        canvas.create_image(0, 0, anchor=tk.NW, image=img_tk)
+        canvas.image = img_tk

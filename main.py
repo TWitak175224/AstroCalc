@@ -7,6 +7,7 @@ obliczenia do odpowiednich silników matematycznych (Models)[cite: 10].
 """
 
 import tkinter as tk
+import ctypes
 from StartPanel import StartPanel
 from PanelWynikow import PanelWynikow
 from PanelKosmogramu import PanelKosmogramu
@@ -88,6 +89,10 @@ class GlownaAplikacja:
 
 if __name__ == "__main__":
     # Inicjalizacja środowiska graficznego Tkinter i pętli zdarzeń (Event Loop)[cite: 10]
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
     root = tk.Tk()
     app = GlownaAplikacja(root)
     root.mainloop()
